@@ -30,7 +30,7 @@ side="BOTH"
 [[dependencies.${mod_id}]]
 modId="transport_lib"
 type="required"
-versionRange="[1.1.0]"
+versionRange="[${transport_lib_version},1.2.0)"
 ordering="NONE"
 side="BOTH"
 
