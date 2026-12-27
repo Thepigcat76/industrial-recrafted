@@ -1,3 +1,5 @@
 - The other crops
     - Glowstone, Redstone?
     - Eye Blossom (26.*+)
+- config lang names
+- bamboo?
