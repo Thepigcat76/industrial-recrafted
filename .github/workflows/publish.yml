@@ -1,0 +1,137 @@
+name: Publish
+
+# Push a tag matching mod_version in gradle.properties (1.2.0 or v1.2.0) to publish it.
+# The changelog is the section of that version in changelog.txt.
+on:
+  push:
+    tags:
+      - '[0-9]+.[0-9]+.[0-9]+*'
+      - 'v[0-9]+.[0-9]+.[0-9]+*'
+
+permissions:
+  contents: read
+  packages: read
+
+# Used to download Transport Lib from GitHub Packages
+env:
+  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      changelog: ${{ steps.changelog.outputs.changelog }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check that the tag matches mod_version
+        run: |
+          VERSION=$(sed -n 's/^mod_version=//p' gradle.properties | tr -d ' \r')
+          if [ "${GITHUB_REF_NAME#v}" != "$VERSION" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match mod_version=$VERSION"
+            exit 1
+          fi
+
+      - name: Read changelog
+        id: changelog
+        run: |
+          # Prints the lines between this version and the next one, turning "=== Title ===" into a heading
+          CHANGELOG=$(tr -d '\r' < changelog.txt | awk -v version="${GITHUB_REF_NAME#v}" '
+            /^[0-9]+\.[0-9]+\.[0-9]+[^ ]*$/ { found = ($0 == version); next }
+            found { if (/^=== .* ===$/) { gsub(/^=== | ===$/, ""); $0 = "## " $0 } print }
+          ')
+          if [ -z "$CHANGELOG" ]; then
+            echo "::error::changelog.txt has no entry for ${GITHUB_REF_NAME#v}"
+            exit 1
+          fi
+          {
+            echo "changelog<<CHANGELOG_$GITHUB_SHA"
+            echo "$CHANGELOG"
+            echo "CHANGELOG_$GITHUB_SHA"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      # src/generated is not committed, without this the jar would have no recipes, models, loot tables, ...
+      - name: Generate data
+        run: ./gradlew runData
+
+      - name: Build
+        run: ./gradlew build
+
+      - name: Upload jar
+        uses: actions/upload-artifact@v4
+        with:
+          name: jar
+          path: build/libs/*.jar
+          if-no-files-found: error
+
+  # One job per platform, so that a failed one can be re-run without uploading to the others again.
+  publish:
+    needs: build
+    name: ${{ matrix.platform }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: CurseForge
+            task: curseforge
+          - platform: Modrinth
+            task: modrinth
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Download jar
+        uses: actions/download-artifact@v4
+        with:
+          name: jar
+          path: release
+
+      - name: Publish
+        run: RELEASE_JAR=$(ls release/*.jar) ./gradlew ${{ matrix.task }} --no-configuration-cache
+        env:
+          CHANGELOG: ${{ needs.build.outputs.changelog }}
+          CURSEFORGE_TOKEN: ${{ matrix.task == 'curseforge' && secrets.CURSEFORGE_TOKEN || '' }}
+          MODRINTH_TOKEN: ${{ matrix.task == 'modrinth' && secrets.MODRINTH_TOKEN || '' }}
+
+  github-release:
+    needs: build
+    name: GitHub Release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download jar
+        uses: actions/download-artifact@v4
+        with:
+          name: jar
+          path: release
+
+      - name: Create release
+        run: |
+          gh release create "$GITHUB_REF_NAME" release/*.jar --verify-tag \
+            --title "Industrial Recrafted ${GITHUB_REF_NAME#v}" --notes "$CHANGELOG" \
+            ${{ contains(github.ref_name, '-') && '--prerelease' || '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          CHANGELOG: ${{ needs.build.outputs.changelog }}

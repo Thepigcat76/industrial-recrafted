@@ -4,8 +4,8 @@ plugins {
     id 'net.neoforged.moddev' version '2.0.107'
     id 'idea'
 
-    id 'net.darkhax.curseforgegradle' version '1.1.15'
-    id "com.modrinth.minotaur" version "2.+"
+    id 'net.darkhax.curseforgegradle' version '1.1.28'
+    id 'com.modrinth.minotaur' version '2.10.0'
 }
 
 tasks.named('wrapper', Wrapper).configure {
@@ -37,6 +37,23 @@ repositories {
         }
         filter {
             includeGroup "curse.maven"
+        }
+    }
+
+    // Transport Lib. GitHub Packages needs a login even for public packages, see README.md
+    exclusiveContent {
+        forRepository {
+            maven {
+                name = 'GitHubPackages'
+                url = 'https://maven.pkg.github.com/Thepigcat76/transport-lib'
+                credentials {
+                    username = providers.gradleProperty('gpr.user').orElse(providers.environmentVariable('GITHUB_ACTOR')).getOrNull()
+                    password = providers.gradleProperty('gpr.key').orElse(providers.environmentVariable('GITHUB_TOKEN')).getOrNull()
+                }
+            }
+        }
+        filter {
+            includeGroup 'com.thepigcat.transportlib'
         }
     }
 
@@ -117,7 +134,7 @@ dependencies {
 
     implementation "com.github.Porting-Dead-Mods:Porting-Dead-Libs:${pdl_version}"
 
-    implementation "curse.maven:transport-lib-1438695:9620145"
+    implementation "com.thepigcat.transportlib:transport-lib:${transport_lib_version}"
 
     // Optional dependency, only available at runtime in dev
     compileOnly "org.appliedenergistics:guideme:${guideme_version}"
@@ -141,6 +158,7 @@ var generateModMetadata = tasks.register("generateModMetadata", ProcessResources
             mod_description        : mod_description,
             pdl_version            : pdl_version,
             pdl_nextMinor          : pdl_nextMinor,
+            transport_lib_version  : transport_lib_version,
             guideme_version        : guideme_version
     ]
     inputs.properties replaceProperties
@@ -183,41 +201,51 @@ idea {
     }
 }
 
-if (System.getenv('CURSEFORGE_TOKEN')) {
-    task curseforge(type: net.darkhax.curseforgegradle.TaskPublishCurseForge) {
+// Publishing. Run by .github/workflows/publish.yml when a version tag is pushed.
+// "1.2.0-beta.1" is published as a beta, "1.2.0-alpha" as an alpha, anything else as a release.
+def releaseType = mod_version.contains('-alpha') ? 'alpha' : mod_version.contains('-beta') ? 'beta' : 'release'
+def releaseName = "${mod_name} ${mod_version}"
+def releaseChangelog = providers.environmentVariable('CHANGELOG').getOrElse('See GitHub for changes')
+// The workflow builds the jar once and passes it in here, so that every platform gets the same file
+def releaseJarPath = providers.environmentVariable('RELEASE_JAR').getOrNull()
+def releaseJar = releaseJarPath ? file(releaseJarPath) : tasks.named('jar')
 
-        apiToken = System.getenv('CURSEFORGE_TOKEN')
-        disableVersionDetection()
+// CurseForge: ./gradlew curseforge
+tasks.register('curseforge', net.darkhax.curseforgegradle.TaskPublishCurseForge) {
+    group = 'publishing'
+    description = 'Uploads the mod to CurseForge.'
+    apiToken = providers.environmentVariable('CURSEFORGE_TOKEN').getOrElse('')
+    debugMode = project.hasProperty('publishDryRun')
+    disableVersionDetection()
 
-        // Upload main jar
-        def mainFile = upload(curseforge_project_id, jar)
-        mainFile.changelog = System.getenv('CHANGELOG') ?: 'See GitHub for changes'
-        mainFile.changelogType = 'markdown'
-        mainFile.releaseType = System.getenv('RELEASE_TYPE') ?: 'release'
-        mainFile.displayName = "${mod_id}-${mod_version}-${minecraft_version}"
-        mainFile.addGameVersion minecraft_version
-        mainFile.addModLoader 'NeoForge'
-
-        // Add sources and javadoc as additional files
-        def sourcesFile = mainFile.withAdditionalFile(sourcesJar)
-        sourcesFile.displayName = "${mod_id}-${mod_version}-${minecraft_version}-sources"
-
-        def javadocFile = mainFile.withAdditionalFile(javadocJar)
-        javadocFile.displayName = "${mod_id}-${mod_version}-${minecraft_version}-javadoc"
-    }
+    def mainFile = upload(curseforge_project_id, releaseJar)
+    mainFile.displayName = releaseName
+    mainFile.releaseType = releaseType
+    mainFile.changelog = releaseChangelog
+    mainFile.changelogType = 'markdown'
+    mainFile.addGameVersion minecraft_version
+    mainFile.addModLoader 'NeoForge'
+    mainFile.addJavaVersion 'Java 21'
+    mainFile.addEnvironment 'Client', 'Server'
+    mainFile.addRequirement 'porting-dead-libs', 'transport-lib'
+    mainFile.addOptional 'guideme'
 }
 
-
-if (System.getenv('MODRINTH_TOKEN')) {
-    modrinth {
-        token = System.getenv("MODRINTH_TOKEN")
-        projectId = System.getenv("MODRINTH_PROJECT_SLUG")
-        versionNumber = mod_version
-        versionType = System.getenv('RELEASE_TYPE') ?: 'release'
-        uploadFile = jar
-        additionalFiles = [sourcesJar, javadocJar]
-        changelog = System.getenv('CHANGELOG') ?: 'See GitHub for changes'
-        gameVersions = [minecraft_version]
-        loaders = ["neoforge"]
+// Modrinth: ./gradlew modrinth
+modrinth {
+    token = providers.environmentVariable('MODRINTH_TOKEN').getOrElse('')
+    debugMode = project.hasProperty('publishDryRun')
+    projectId = modrinth_project_id
+    versionName = releaseName
+    versionNumber = mod_version
+    versionType = releaseType
+    changelog = releaseChangelog
+    uploadFile = releaseJar
+    gameVersions = [minecraft_version]
+    loaders = ['neoforge']
+    dependencies {
+        required.project 'porting-dead-libs'
+        required.project 'transport-lib'
+        optional.project 'guideme'
     }
 }
