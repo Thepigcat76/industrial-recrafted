@@ -10,13 +10,15 @@ import com.portingdeadmods.indrec.IndustrialRecrafted;
 import com.portingdeadmods.indrec.api.crops.Crop;
 import com.portingdeadmods.indrec.api.energy.EnergyTier;
 import com.portingdeadmods.indrec.registries.*;
-import com.portingdeadmods.portingdeadlibs.api.config.PDLConfig;
+import com.portingdeadmods.portingdeadlibs.api.config.ConfigValue;
 import com.portingdeadmods.portingdeadlibs.api.config.PDLConfigHelper;
 import com.portingdeadmods.portingdeadlibs.api.fluids.PDLFluid;
 import net.minecraft.data.PackOutput;
 import net.minecraft.resources.ResourceKey;
 import net.neoforged.neoforge.common.data.LanguageProvider;
 
+import java.lang.reflect.Field;
+import java.util.*;
 import java.util.function.Supplier;
 
 public class IREnUsLangProvider extends LanguageProvider {
@@ -31,7 +33,7 @@ public class IREnUsLangProvider extends LanguageProvider {
         addRedstoneSignalType(RedstoneBlockEntity.RedstoneSignalType.IGNORED, "Ignored");
         addRedstoneSignalType(RedstoneBlockEntity.RedstoneSignalType.LOW_SIGNAL, "Low Signal");
         addRedstoneSignalType(RedstoneBlockEntity.RedstoneSignalType.HIGH_SIGNAL, "High Signal");
-        //PDLConfigHelper.generateConfigNames(IRConfig.class, IndustrialRecrafted.MODID, this::add);
+        addConfigNames();
 
         addCrop("stick_reed", "Stick Reed");
         addCrop("wheat", "Wheat");
@@ -257,6 +259,43 @@ public class IREnUsLangProvider extends LanguageProvider {
 
         addFluid(IRFluids.BIO_FUEL, "Bio Fuel");
 
+    }
+
+    /**
+     * NeoForge's config screen looks up {@code <modid>.configuration.<name>} where name is only the last
+     * part of a value's or section's path, so values that share a key across categories (e.g. basic_generator
+     * in capacity and production) share one translation. Those get a name derived from their key, since the
+     * surrounding section already tells what the value is. Tooltips fall back to the config comments.
+     */
+    private void addConfigNames() {
+        String prefix = IndustrialRecrafted.MODID + ".configuration.";
+        Map<String, Set<String>> namesByKey = new TreeMap<>();
+
+        for (Field field : IRConfig.class.getFields()) {
+            ConfigValue annotation = field.getAnnotation(ConfigValue.class);
+            if (annotation == null) continue;
+
+            String key = annotation.key().isEmpty() ? PDLConfigHelper.camelToSnake(field.getName()) : annotation.key();
+            String name = annotation.name().isEmpty() ? prettifyConfigKey(key) : annotation.name();
+            namesByKey.computeIfAbsent(key, k -> new HashSet<>()).add(name);
+
+            if (!annotation.category().isEmpty()) {
+                for (String section : annotation.category().split("\\.")) {
+                    namesByKey.computeIfAbsent(section, k -> new HashSet<>()).add(prettifyConfigKey(section));
+                }
+            }
+        }
+
+        namesByKey.forEach((key, names) -> add(prefix + key, names.size() == 1 ? names.iterator().next() : prettifyConfigKey(key)));
+        add(prefix + "title", "Industrial Recrafted Configuration");
+    }
+
+    private static String prettifyConfigKey(String key) {
+        StringJoiner joiner = new StringJoiner(" ");
+        for (String word : key.split("_")) {
+            joiner.add(Character.toUpperCase(word.charAt(0)) + word.substring(1));
+        }
+        return joiner.toString();
     }
 
     private void addCrop(String path, String val) {
