@@ -15,4 +15,4 @@ gpr.key=<your token>
 1. Set `mod_version` in `gradle.properties` and add a section for that version to `changelog.txt`.
 2. Commit, then push a tag with the same version, e.g. `git tag 1.2.0 && git push origin 1.2.0`.
 
-This publishes to CurseForge, Modrinth and GitHub Releases. The repository needs the secrets `CURSEFORGE_TOKEN` and `MODRINTH_TOKEN`.
+This publishes to CurseForge, Modrinth, GitHub Releases and GitHub Packages (`com.portingdeadmods.indrec:industrial-recrafted`). The repository needs the secrets `CURSEFORGE_TOKEN` and `MODRINTH_TOKEN`.

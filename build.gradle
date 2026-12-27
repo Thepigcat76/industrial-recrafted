@@ -175,12 +175,23 @@ neoForge.ideSyncTask generateModMetadata
 publishing {
     publications {
         register('mavenJava', MavenPublication) {
+            // com.portingdeadmods.indrec:industrial-recrafted:<mod_version>
+            artifactId = 'industrial-recrafted'
             from components.java
         }
     }
     repositories {
         maven {
             url "file://${project.projectDir}/repo"
+        }
+        // ./gradlew publishAllPublicationsToGitHubPackagesRepository
+        maven {
+            name = 'GitHubPackages'
+            url = "https://maven.pkg.github.com/${github_repository}"
+            credentials {
+                username = providers.gradleProperty('gpr.user').orElse(providers.environmentVariable('GITHUB_ACTOR')).getOrNull()
+                password = providers.gradleProperty('gpr.key').orElse(providers.environmentVariable('GITHUB_TOKEN')).getOrNull()
+            }
         }
     }
 }
